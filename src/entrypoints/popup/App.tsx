@@ -9,7 +9,6 @@ import './App.css';
 import useOptionsState from '@/src/lib/hooks/useOptionsState';
 import Updates from './components/Updates';
 import Settings from './components/Settings';
-import { startPollData } from '@/src/lib/api';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -49,8 +48,8 @@ function App() {
   };
 
   useEffect(() => {
-    // a fallback if sometimes background does not wake up, start polling data when user open popup
-    startPollData();
+    // a fallback if sometimes background does not wake up: the message wakes it and triggers a poll
+    browser.runtime.sendMessage({ type: 'poll' }).catch(() => {});
   }, []);
 
   return (

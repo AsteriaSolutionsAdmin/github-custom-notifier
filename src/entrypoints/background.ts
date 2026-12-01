@@ -34,8 +34,14 @@ export default defineBackground(() => {
 
   // If api related configuration changed, re-fetch data immediately
   storage.watch<OptionsPageStorageV1>('local:optionsStorage', (newValue, oldValue) => {
-    if (newValue?.token && newValue?.rootUrl) {
-      logger.info({ newValue }, '[background] Token and rootUrl changed');
+    const apiChanged =
+      newValue?.token !== oldValue?.token ||
+      newValue?.rootUrl !== oldValue?.rootUrl ||
+      newValue?.pollSeconds !== oldValue?.pollSeconds ||
+      newValue?.interval !== oldValue?.interval;
+    // snooze / integration edits don't need an immediate re-poll
+    if (apiChanged && newValue?.token && newValue?.rootUrl) {
+      logger.info('[background] Token, rootUrl or poll interval changed');
       startPollData();
     }
   });
@@ -50,6 +56,10 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((msg) => {
     if (msg?.type === 'ping') {
       // do nothing
+    }
+    // popup asks the background to poll, so only one context ever polls and dispatches
+    if (msg?.type === 'poll') {
+      fetchAndUpdate();
     }
   });
 });

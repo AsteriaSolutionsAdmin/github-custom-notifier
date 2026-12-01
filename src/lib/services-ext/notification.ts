@@ -1,4 +1,4 @@
-import { NotifyItemV1, removeNotifyItemById } from '../storage/customNotifications';
+import { NotifyItemV1, markItemRead } from '../storage/customNotifications';
 import { queryPermission } from './permissions';
 import { openTab } from './tabs';
 
@@ -23,9 +23,9 @@ export async function openNotification(notificationId: string) {
   await closeNotification(notificationId);
   await removeNotification(storageKey);
 
-  // if notifyItem is already removed by click in extension popup, if will be null
+  // null if the desktop notification was already handled
   if (notifyItem) {
-    await removeNotifyItemById(notifyItem.id);
+    await markItemRead(notifyItem.id);
     return openTab(notifyItem.link);
   }
 }
@@ -40,7 +40,11 @@ export function getNotificationObject(notifyItem: NotifyItemV1) {
     iconUrl: browser.runtime.getURL('/icon/128.png'),
     type: 'basic' as 'basic',
     message: notifyItem.repoName,
-    contextMessage: `${notifyItem.issue.title} #${notifyItem.issue.number}`,
+    contextMessage: notifyItem.commitSha
+      ? `Commit ${notifyItem.commitSha.slice(0, 7)}`
+      : notifyItem.issue.number
+        ? `${notifyItem.issue.title} #${notifyItem.issue.number}`
+        : notifyItem.issue.title,
   };
 }
 
