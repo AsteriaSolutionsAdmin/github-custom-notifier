@@ -4,7 +4,11 @@ Use cases:
 - Get notified on specific labels: `good first issues`, `help-wanted`, `bug`, `feature`, etc.
 - Get notified when someone mentions `any user` in the issue or PR, not just yourself.
 - Get notified only when comment matched specific keywords, even from the ones you are not participating.
-- and more...
+- Get notified when you're **assigned**, a **review is requested**, an issue/PR is **closed / reopened / merged**, a **release** ships, or a **commit** lands.
+- Match comments with **regex** (`/crash|panic/i`), **pause** noisy repos, set **quiet hours** or **snooze**.
+- Forward notifications to **Telegram**.
+- One-click **AI digest** (free Google Gemini or Anthropic Claude) that tells you what needs your attention.
+- and more... See the full feature guide: [`docs/FEATURES.docx`](./docs/FEATURES.docx) (regenerate with `pnpm run docs`).
 
 ## Dev
 
