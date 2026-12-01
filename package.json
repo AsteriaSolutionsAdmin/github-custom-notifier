@@ -15,11 +15,14 @@
     "zip:firefox": "wxt zip -b firefox --mv3",
     "zip:all": "pnpm run zip && pnpm run zip:edge && pnpm run zip:firefox",
     "compile": "tsc --noEmit",
-    "postinstall": "wxt prepare"
+    "postinstall": "wxt prepare",
+    "docs": "node docs/build-features-doc.cjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
+    "@google/genai": "^3.6.1",
     "@mui/icons-material": "^5.18.0",
     "@mui/material": "^5.18.0",
     "lodash": "^4.18.1",
@@ -35,6 +38,7 @@
     "@types/react-dom": "^18.2.18",
     "@vitejs/plugin-react": "^6.0.2",
     "autoprefixer": "^10.4.27",
+    "docx": "^9.16.1",
     "postcss": "^8.5.33",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3",

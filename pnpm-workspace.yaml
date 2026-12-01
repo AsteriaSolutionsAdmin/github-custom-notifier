@@ -1,3 +1,7 @@
+allowBuilds:
+  esbuild: true
+  protobufjs: false
+  spawn-sync: false
 overrides:
   "web-ext-run>firefox-profile": "4.7.1"
   "@webext-core/isolated-element": 1.1.4
