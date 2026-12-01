@@ -2,7 +2,8 @@
  * Store info related to notification list in popup.
  *
  * Only matched events will be stored in this storage.
- * Item will be removed when open item in new page or on mark read
+ * Opening an item or marking it read sets `readAt`; the item stays in the list (shown dimmed)
+ * until the user clears read items or READ_RETENTION_MS passes.
  */
 
 import { renderCount } from '../services-ext';
@@ -77,11 +78,25 @@ export type NotifyItemV1 = {
      */
     title: string;
   };
-  // Don't need a `read` field anymore since all notifications are unread, read ones are removed
-  // read: {
-  //   value: boolean;
-  //   updatedAt: string;
-  // };
+  /**
+   * Set for commit notifications (eventType `commit`), shown instead of the issue number
+   */
+  commitSha?: string;
+  /** When the user read it (opened or marked read); unset means unread */
+  readAt?: number;
+};
+
+/** Read items are kept this long, then dropped automatically */
+export const READ_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Drop read items older than the retention window (mutates `data`). */
+const pruneRead = (data: CustomNotificationsV1['data'], now = Date.now()) => {
+  for (const repoName in data) {
+    data[repoName].notifyItems = data[repoName].notifyItems.filter(
+      (item) => !item.readAt || item.readAt > now - READ_RETENTION_MS
+    );
+  }
 };
 
 export type CustomNotificationsV1 = {
@@ -119,20 +134,21 @@ export const saveNotifyItemByRepo = async (repoName: string, notifyItem: NotifyI
     };
   }
 
-  // marked read (removed) item in 24 hours should be ignored
+  // items cleared from the list in the last 24 hours should not come back
   if (readItemIn24Hrs?.some((item) => item.id === notifyItem.id)) {
     return;
   }
 
-  // Deduplication
+  // Deduplication (a re-detected item keeps its read state)
   const notifyItems = data[repoName].notifyItems;
   const index = notifyItems.findIndex((item) => item.id === notifyItem.id);
   if (index !== -1) {
-    notifyItems[index] = notifyItem;
+    notifyItems[index] = { ...notifyItem, readAt: notifyItems[index].readAt };
   } else {
     notifyItems.push(notifyItem);
   }
 
+  pruneRead(data);
   logger.info({ data }, `[storage:customNotifications] Saved notification item by repo: ${repoName}`);
 
   // Finally save
@@ -140,31 +156,28 @@ export const saveNotifyItemByRepo = async (repoName: string, notifyItem: NotifyI
 };
 
 /**
- * Remove notification item by id.
+ * Set or clear `readAt` on items. Read items stay in the list (shown dimmed in the popup).
  */
-export const removeNotifyItemById = async (notifyItemId: string) => {
-  const { data, readItemIn24Hrs } = await customNotifications.getValue();
-  for (const repoName in data) {
-    const notifyItems = data[repoName].notifyItems;
-    const index = notifyItems.findIndex((item) => item.id === notifyItemId);
-    if (index !== -1) {
-      notifyItems.splice(index, 1);
-      break;
+export const setItemsRead = async (ids: string[], read: boolean) => {
+  if (!ids.length) return;
+  const idSet = new Set(ids);
+  const value = await customNotifications.getValue();
+  const now = Date.now();
+  for (const repoName in value.data) {
+    for (const item of value.data[repoName].notifyItems) {
+      if (!idSet.has(item.id)) continue;
+      if (read) item.readAt = item.readAt || now;
+      else delete item.readAt;
     }
   }
-
-  const updatedReadArray =
-    readItemIn24Hrs?.slice().filter((item) => item.readAt > Date.now() - 24 * 60 * 60 * 1000) || [];
-  updatedReadArray.push({ id: notifyItemId, readAt: Date.now() });
-
-  logger.info({ data }, `[storage:customNotifications] Removed notification item by id: ${notifyItemId}`);
-
-  await customNotifications.setValue({ data, lastFetched: Date.now(), readItemIn24Hrs: updatedReadArray });
-
-  // side effect to update unread cound on extension badge
+  pruneRead(value.data, now);
+  await customNotifications.setValue(value);
+  // side effect to update unread count on extension badge
   const { unReadCount } = await getUnreadInfo();
   renderCount(unReadCount);
 };
+
+export const markItemRead = (id: string) => setItemsRead([id], true);
 
 /**
  * Get unread info from storage.
@@ -173,11 +186,16 @@ export const getUnreadInfo = async () => {
   const { lastFetched, data } = await customNotifications.getValue();
   let unReadCount = 0;
   let hasUpdatesAfterLastFetchedTime = false;
+  /** unread items only */
   const items: NotifyItemV1[] = [];
+  /** unread and read */
+  const allItems: NotifyItemV1[] = [];
   for (const repoName in data) {
     const repoData = data[repoName];
     const notifyItems = repoData.notifyItems;
     for (const item of notifyItems) {
+      allItems.push(item);
+      if (item.readAt) continue;
       unReadCount++;
       items.push(item);
       if (item.createdAt > lastFetched) {
@@ -193,7 +211,27 @@ export const getUnreadInfo = async () => {
     },
     '[storage:customNotifications] Get unread info'
   );
-  return { unReadCount, hasUpdatesAfterLastFetchedTime, items };
+  return { unReadCount, hasUpdatesAfterLastFetchedTime, items, allItems };
 };
 
 export default customNotifications;
+
+/**
+ * Remove items from the list for good (used by "Clear read"). They are remembered for 24 hours
+ * so a poll that sees the same event again does not bring them back.
+ */
+export const removeNotifyItemsByIds = async (ids: string[]) => {
+  if (!ids.length) return;
+  const idSet = new Set(ids);
+  const { data, readItemIn24Hrs, lastFetched } = await customNotifications.getValue();
+  for (const repoName in data) {
+    data[repoName].notifyItems = data[repoName].notifyItems.filter((item) => !idSet.has(item.id));
+  }
+  const now = Date.now();
+  const updatedReadArray = (readItemIn24Hrs || []).filter((item) => item.readAt > now - DAY);
+  for (const id of ids) updatedReadArray.push({ id, readAt: now });
+
+  await customNotifications.setValue({ data, lastFetched, readItemIn24Hrs: updatedReadArray });
+  const { unReadCount } = await getUnreadInfo();
+  renderCount(unReadCount);
+};
