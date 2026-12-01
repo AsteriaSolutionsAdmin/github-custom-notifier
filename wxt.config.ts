@@ -23,6 +23,18 @@ export default defineConfig({
     },
     permissions: ['alarms', 'storage', 'offscreen'],
     optional_permissions: ['notifications'],
+    // Requested at runtime only when the user enables Telegram or the AI digest
+    optional_host_permissions: [
+      'https://api.telegram.org/*',
+      'https://generativelanguage.googleapis.com/*',
+      'https://api.anthropic.com/*',
+    ],
+    commands: {
+      _execute_action: {
+        suggested_key: { default: 'Alt+Shift+G', mac: 'Alt+Shift+G' },
+        description: 'Open GitHub Custom Notifier',
+      },
+    },
     browser_action: {
       default_icon: 'icon/icon-toolbar.png',
     },
