@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
-import ArrowForwardIosSharpIcon from '@mui/icons-material/ArrowForwardIosSharp';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+// Named imports from the ESM entry: the default-import deep paths resolve to CJS
+// modules that Vite bundles as `{ default }` objects, which crashes React (error #130).
+import {
+  CancelOutlined as CancelOutlinedIcon,
+  ArrowForwardIosSharp as ArrowForwardIosSharpIcon,
+  InfoOutlined as InfoOutlinedIcon,
+} from '@mui/icons-material';
 import MuiAccordion, { AccordionProps } from '@mui/material/Accordion';
 import MuiAccordionSummary, { AccordionSummaryProps } from '@mui/material/AccordionSummary';
 import MuiAccordionDetails from '@mui/material/AccordionDetails';
@@ -13,6 +17,7 @@ import Chip from '@mui/material/Chip';
 import Snackbar from '@mui/material/Snackbar';
 import Alert from '@mui/material/Alert';
 import Tooltip from '@mui/material/Tooltip';
+import Switch from '@mui/material/Switch';
 import { Button, SxProps, styled } from '@mui/material';
 
 import useSettings from '@/src/lib/hooks/useSettings';
@@ -81,7 +86,7 @@ function CustomSearchInput({
   handleSingleChanged?: (value: string) => void;
   repoName?: string;
   value?: string[];
-  part: 'labeled' | 'mentioned' | 'customCommented' | 'name';
+  part: 'labeled' | 'mentioned' | 'customCommented' | 'name' | 'assigned' | 'reviewRequested' | 'stateChanges';
   multiple?: boolean;
   disabled?: boolean;
   placeholder?: string;
@@ -91,35 +96,51 @@ function CustomSearchInput({
   const [options, setOptions] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const labelText = {
     labeled: 'Labeled',
     mentioned: 'Mentioned',
     customCommented: 'Commented',
     name: 'Search',
+    assigned: 'Assignee',
+    reviewRequested: 'Reviewer',
+    stateChanges: 'State',
   }[part];
 
   const fetchOptions = useCallback(
     debounce(async (text: string) => {
       setLoading(true);
+      setError('');
+      try {
       if (part === 'name') {
         const data = await searchRepos(text);
         setOptions(data.items.map((repo) => repo.full_name));
       } else if (part === 'labeled') {
         const data = await fetchLabels(repoName || '');
         setOptions(data.map(({ name }) => name) || []);
-      } else if (part === 'mentioned') {
-        const data = await searchUsers(text);
-        setOptions(data.items.map((user) => user.login));
+      } else if (part === 'mentioned' || part === 'assigned' || part === 'reviewRequested') {
+        // typed text first so `*` (anyone) or a known login can be added without search
+        const data = text === '*' ? { items: [] } : await searchUsers(text);
+        const logins = data.items.map((user: { login: string }) => user.login);
+        setOptions(part === 'mentioned' ? logins : [text, ...logins.filter((l: string) => l !== text)]);
       } else if (part === 'customCommented') {
         setOptions([text]);
       }
-      setLoading(false);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setLoading(false);
+      }
     }, 400),
     []
   );
 
   useEffect(() => {
+    if (part === 'stateChanges') {
+      setOptions(['closed', 'reopened', 'merged']);
+      return;
+    }
     setOptions([]);
 
     if (!inputValue) {
@@ -154,10 +175,13 @@ function CustomSearchInput({
       onFocus={() => {
         setOpen(true);
       }}
-      noOptionsText='No Options'
+      freeSolo={part === 'name'}
+      noOptionsText={error || 'No Options'}
       // on user input change, search
       onInputChange={(event, newInputValue) => {
         setInputValue(newInputValue);
+        // allow typing owner/repo directly, even if search returns nothing
+        if (part === 'name' && handleSingleChanged) handleSingleChanged(newInputValue.trim());
       }}
       options={options}
       // on selected or value change
@@ -192,11 +216,70 @@ function CustomSearchInput({
         ))
       }
       renderInput={(params) => (
-        <CssTextField {...params} size={params.size} variant='filled' label={labelText} placeholder={placeholder} />
+        <CssTextField
+          {...params}
+          size={params.size}
+          variant='filled'
+          label={labelText}
+          placeholder={placeholder}
+          error={!!error}
+          helperText={error || undefined}
+        />
       )}
     />
   );
 }
+
+const rowSx = { mt: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', rowGap: '4px' };
+
+function RowTitle({ title, tip }: { title: string; tip?: string }) {
+  return (
+    <h5 style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+      {title}
+      {tip && (
+        <Tooltip title={tip} arrow placement='top'>
+          <InfoOutlinedIcon sx={{ fontSize: '0.9rem' }} />
+        </Tooltip>
+      )}
+    </h5>
+  );
+}
+
+type ListPart = 'labeled' | 'mentioned' | 'customCommented' | 'assigned' | 'reviewRequested' | 'stateChanges';
+
+const LIST_ROWS: { part: ListPart; title: string; tip?: string; placeholder: string }[] = [
+  { part: 'labeled', title: 'Labeled', placeholder: 'e.g. good first issue, help wanted' },
+  { part: 'mentioned', title: 'Mentioned', placeholder: 'e.g. qiweiii' },
+  {
+    part: 'customCommented',
+    title: 'Commented',
+    tip: 'Match text in new issue description and comments. Use * to match any text, or /regex/i for a case-insensitive regular expression',
+    placeholder: 'e.g. urgent, /bug|crash/i',
+  },
+  {
+    part: 'assigned',
+    title: 'Assigned',
+    tip: 'Notify when an issue/PR is assigned to one of these users. Use * for anyone',
+    placeholder: 'e.g. your-username',
+  },
+  {
+    part: 'reviewRequested',
+    title: 'Review req.',
+    tip: 'Notify when a PR review is requested from one of these users (or team slugs). Use * for anyone',
+    placeholder: 'e.g. your-username',
+  },
+  {
+    part: 'stateChanges',
+    title: 'State',
+    tip: 'Notify when an issue/PR is closed, reopened or merged',
+    placeholder: 'closed, reopened, merged',
+  },
+];
+
+const TOGGLE_ROWS: { key: 'commits' | 'releases'; title: string; tip: string }[] = [
+  { key: 'commits', title: 'Commits', tip: 'Notify on every new commit pushed to the default branch' },
+  { key: 'releases', title: 'Releases', tip: 'Notify when a new release or pre-release is published' },
+];
 
 function RepoItem({
   repoName,
@@ -207,8 +290,12 @@ function RepoItem({
   repoName: string;
   settings?: RepoSettingV1;
   deleteItem: (name: string) => void;
-  handleChange: (settings: Omit<RepoSettingV1, 'createdAt'>) => void;
+  handleChange: (settings: Partial<Omit<RepoSettingV1, 'createdAt'>>) => void;
 }) {
+  const activeCount =
+    LIST_ROWS.reduce((n, r) => n + ((settings?.[r.part] as string[] | undefined)?.length ? 1 : 0), 0) +
+    TOGGLE_ROWS.reduce((n, r) => n + (settings?.[r.key] ? 1 : 0), 0);
+
   return (
     <Accordion
       sx={{
@@ -218,7 +305,14 @@ function RepoItem({
       }}
     >
       <AccordionSummary aria-controls={`${repoName}-content`} id={`${repoName}-header`}>
-        <h5>{repoName}</h5>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
+          <h5 style={{ opacity: settings?.muted ? 0.5 : 1 }}>{repoName}</h5>
+          {settings?.muted ? (
+            <Chip label='Paused' size='small' sx={{ height: 18, fontSize: 10 }} />
+          ) : (
+            <Chip label={`${activeCount} active`} size='small' variant='outlined' sx={{ height: 18, fontSize: 10 }} />
+          )}
+        </Box>
       </AccordionSummary>
       <AccordionDetails
         sx={{
@@ -229,99 +323,34 @@ function RepoItem({
           onClick={() => deleteItem(repoName)}
           sx={{ position: 'absolute', top: '12px', right: '12px', cursor: 'pointer' }}
         />
-        <Box
-          sx={{
-            mt: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            rowGap: '4px',
-          }}
-        >
-          <h5>Labeled</h5>
-          <CustomSearchInput
-            repoName={repoName}
-            id={`gh-custom-notifier-labels-${repoName || ''}`}
-            handleSelected={(labeled) => {
-              handleChange({
-                mentioned: settings?.mentioned || [],
-                customCommented: settings?.customCommented || [],
-                labeled,
-              });
-            }}
-            value={settings?.labeled}
-            multiple
-            part='labeled'
-            placeholder='e.g. good first issue, help wanted'
-            sx={{ ml: 2, width: '205px' }}
-          />
-        </Box>
-        <Box
-          sx={{
-            mt: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            rowGap: '4px',
-          }}
-        >
-          <h5>Mentioned</h5>
-          <CustomSearchInput
-            repoName={repoName}
-            id={`gh-custom-notifier-mentions-${repoName || ''}`}
-            handleSelected={(mentioned) => {
-              handleChange({
-                labeled: settings?.labeled || [],
-                customCommented: settings?.customCommented || [],
-                mentioned,
-              });
-            }}
-            value={settings?.mentioned}
-            multiple
-            part='mentioned'
-            placeholder='e.g. qiweiii'
-            sx={{ ml: 2, width: '205px' }}
-          />
-        </Box>
-        <Box
-          sx={{
-            mt: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            rowGap: '4px',
-          }}
-        >
-          <h5 style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            Commented {/* <span> */}
-            <Tooltip
-              title={`Match text in new issue description and comments. Use * to match any text`}
-              arrow
-              placement='top'
-              sx={{
-                fontSize: 12,
-              }}
-            >
-              <InfoOutlinedIcon sx={{ fontSize: '0.9rem' }} />
-            </Tooltip>
-            {/* </span> */}
-          </h5>
-          <CustomSearchInput
-            repoName={repoName}
-            id={`gh-custom-notifier-commented-${repoName || ''}`}
-            handleSelected={(customCommented) => {
-              handleChange({
-                labeled: settings?.labeled || [],
-                mentioned: settings?.mentioned || [],
-                customCommented,
-              });
-            }}
-            value={settings?.customCommented}
-            multiple
-            part='customCommented'
-            placeholder='e.g. urgent, important'
-            sx={{ ml: 2, width: '205px' }}
-          />
+        {LIST_ROWS.map((row) => (
+          <Box sx={rowSx} key={row.part}>
+            <RowTitle title={row.title} tip={row.tip} />
+            <CustomSearchInput
+              repoName={repoName}
+              id={`gh-custom-notifier-${row.part}-${repoName || ''}`}
+              handleSelected={(value) => handleChange({ [row.part]: value })}
+              value={(settings?.[row.part] as string[] | undefined) || []}
+              multiple
+              part={row.part}
+              placeholder={row.placeholder}
+              sx={{ ml: 2, width: '205px' }}
+            />
+          </Box>
+        ))}
+        {TOGGLE_ROWS.map((row) => (
+          <Box sx={rowSx} key={row.key}>
+            <RowTitle title={row.title} tip={row.tip} />
+            <Switch
+              size='small'
+              checked={!!settings?.[row.key]}
+              onChange={(e) => handleChange({ [row.key]: e.target.checked })}
+            />
+          </Box>
+        ))}
+        <Box sx={rowSx}>
+          <RowTitle title='Pause repo' tip='Stop polling this repo without losing its settings' />
+          <Switch size='small' checked={!!settings?.muted} onChange={(e) => handleChange({ muted: e.target.checked })} />
         </Box>
       </AccordionDetails>
     </Accordion>
