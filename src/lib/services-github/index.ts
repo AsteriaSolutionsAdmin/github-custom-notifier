@@ -3,3 +3,5 @@ export * from './issues';
 export * from './repositories';
 export * from './search';
 export * from './user';
+export * from './commits';
+export * from './releases';
